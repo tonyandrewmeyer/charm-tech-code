@@ -204,6 +204,16 @@ def test_new_dependency_file(charmlint):
     assert decide(pr, charmlint).reason == f'A new dependency: `{path}` adds `hyrum`.'
 
 
+def test_dependency_file_in_a_new_directory(charmlint):
+    # charmlint's PRs #1 and #2 added dependencies in python/pyproject.toml,
+    # before the project moved to the root.
+    path = 'python/pyproject.toml'
+    decision = decide(make_pr([path], head={path: PYPROJECT}), charmlint)
+    assert decision.reason == (
+        f'A new dependency: `{path}` adds `pytest`, `pyyaml`, `ruff`, `ty`.'
+    )
+
+
 def test_unreadable_dependency_file(charmlint):
     pr = make_pr(['uv.lock'], base={'uv.lock': lock()}, head={'uv.lock': 'not = [toml'})
     decision = decide(pr, charmlint)
@@ -346,7 +356,7 @@ def test_parse(charmlint):
         'review-rules',
     ]
     assert charmlint.second_review.path_rules[1].paths_except == ('.github/sbom/uv.lock',)
-    assert 'uv.lock' in charmlint.second_review.dependency_files
+    assert '*uv.lock' in charmlint.second_review.dependency_files
     assert charmlint.second_review.outside_authors
 
 
