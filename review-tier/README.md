@@ -2,7 +2,7 @@
 
 Decides how many approvals a pull request needs, and fails until it has them.
 
-The repository's ruleset requires one approval and this check as a required status. A PR that is a small change passes with one approval; anything else needs two. The configuration is read from the PR's base branch, never its head, so a PR can't change the rules it's judged by.
+The repository's ruleset requires one approval and this check as a required status. In the default mode, a PR that is a small change passes with one approval, and anything else needs two. In the [second-review mode](#the-second-review-mode), a PR passes with one approval unless it meets one of the conditions that ask for two. The configuration is read from the PR's base branch, never its head, so a PR can't change the rules it's judged by.
 
 ## The tiers
 
@@ -18,6 +18,41 @@ Anyone with triage access can add the `full-review` label (or the one the config
 An approval counts if it's from someone on the `reviewers` list in the configuration (the team list, if there's no `reviewers` list), other than the author, and it's still that reviewer's latest decision: requesting changes, or having the approval dismissed, takes it away. Each reviewer counts once.
 
 The check's job summary, and its failure message, say which rule decided the tier and why.
+
+## The second-review mode
+
+In a repository whose ruleset requires one approval, the check can run the other way round: one approval by default, and two when the PR meets one of the conditions the configuration lists. Set `mode = "second-review"` in the configuration to choose it. The default, `mode = "small-change"`, is the tiers above, and nothing about it changes when `mode` isn't set.
+
+A PR needs two approvals in this mode if any of these holds:
+
+* **A path rule matches.** Each `[second-review.paths.<name>]` table has a `reason`, a list of `paths` globs and an optional `except` list, read the same way as `[low-risk]`: `*` matches across `/`, and a rename counts both where the file went and where it came from. A repository can have as many path rules as it likes, such as one for its public API and one for its release workflows and packaging.
+* **A dependency file adds a package.** For each file that changed and matches a `dependency-files` glob, the check compares the packages it names at the merge base and at the head. A package that is only in the head is a new dependency. A version bump of a package that is already there isn't, and nor is moving one between dependency groups. The kind of file comes from its name: `uv.lock` (every locked package, so a new indirect dependency counts), `pyproject.toml` (the project's dependencies, optional dependencies, dependency groups, build requirements and uv's `dev-dependencies`), a requirements `.txt` file, `package.json` and `package-lock.json`. A file the check can't read counts as adding a dependency.
+* **The author is outside the team and the PR isn't trivial.** The author isn't on `team`, and at least `line-limit` lines changed. Bots aren't on the team list, so this applies to Dependabot's PRs too. Set `outside-authors = false` to turn it off.
+* **The label has been added**, as in the other mode, and it's still sticky. A security-sensitive change gets two approvals this way, since no path or dependency rule can tell that a change is security-sensitive.
+* **GitHub's list of the PR's commits or files is cut short**, as in the other mode.
+
+The check tries every condition, and the summary lists each one that holds, naming the paths and packages, so a PR page shows everything that asked for a second approval. The Dependabot, release and bot tiers don't apply in this mode.
+
+```toml
+mode = "second-review"
+line-limit = 300
+team = ["benhoyt", "dwilding"]
+
+[second-review]
+outside-authors = true  # The default.
+dependency-files = ["pyproject.toml", "uv.lock"]
+
+[second-review.paths.public-api]
+reason = "the public API"
+paths = ["src/pkg/_cli.py", "src/pkg/_config.py"]
+
+[second-review.paths.release]
+reason = "a release workflow or packaging"
+paths = [".github/workflows/publish.yaml", ".github/release/*"]
+except = [".github/release/README.md"]
+```
+
+`tests/fixtures/review-tier-charmlint.toml` is the configuration proposed for `canonical/charmlint`.
 
 ## Running it
 

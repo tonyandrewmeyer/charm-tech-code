@@ -17,7 +17,10 @@
 
 A pull request is a small change, and needs one approval, if it matches one of
 four tiers: team PRs on low-risk paths, Dependabot bumps, automated release
-PRs, and prints-charming-bot updates. Anything else needs two. `_tiers` holds
+PRs, and prints-charming-bot updates. Anything else needs two. In the
+`second-review` mode it runs the other way round: one approval, unless a
+configured condition (a path, a new dependency, an outside author, the label)
+asks for two. `_tiers` holds
 the rules and nothing else: no network, no clock. `_github` is the REST client,
 and `_cli` is the console script that joins the two.
 """

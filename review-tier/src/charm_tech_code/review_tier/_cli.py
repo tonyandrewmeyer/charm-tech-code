@@ -27,13 +27,16 @@ import argparse
 import os
 
 from . import _github
-from ._tiers import decide
+from ._tiers import ONE_APPROVAL, SECOND_REVIEW, decide
 
 
 def report(tier: str | None, required: int, reason: str, approved: list[str]) -> str:
     """The Markdown the check shows: the tier, the rule that decided it, and who approved."""
     who = ', '.join(f'@{a}' for a in approved) or 'nobody yet'
-    heading = f'Small change ({tier})' if tier else 'Not a small change'
+    if tier in (SECOND_REVIEW, ONE_APPROVAL):
+        heading = tier
+    else:
+        heading = f'Small change ({tier})' if tier else 'Not a small change'
     return (
         f'### review-tier: {heading}, {required} approval{"s" if required > 1 else ""} needed\n\n'
         f'{reason}\n\n'
