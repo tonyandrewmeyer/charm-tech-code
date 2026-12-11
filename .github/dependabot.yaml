@@ -38,6 +38,7 @@ updates:
       - "/ai-failure-notifier"
       - "/changelog"
       - "/draft-release-notes"
+      - "/review-tier"
     schedule:
       interval: "monthly"
     labels:
