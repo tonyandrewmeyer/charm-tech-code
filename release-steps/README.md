@@ -101,6 +101,7 @@ jobs:
       - uses: astral-sh/setup-uv@<40-char-sha>  # vX.Y.Z
         with:
           enable-cache: false
+          ignore-empty-workdir: true  # Nothing is checked out yet.
       - uses: canonical/charm-tech-code/release-draft@<40-char-sha>  # vX.Y.Z
         with:
           pr: ${{ inputs.pr }}
