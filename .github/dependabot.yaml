@@ -9,7 +9,10 @@ updates:
   # GitHub Actions: routine lane (monthly, single grouped PR)
   # ===================================================================
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" covers the workflows. An action that uses another one is listed too.
+    directories:
+      - "/"
+      - "/release-draft"
     schedule:
       interval: "monthly"
     labels:
@@ -38,6 +41,7 @@ updates:
       - "/ai-failure-notifier"
       - "/changelog"
       - "/draft-release-notes"
+      - "/release-steps"
     schedule:
       interval: "monthly"
     labels:

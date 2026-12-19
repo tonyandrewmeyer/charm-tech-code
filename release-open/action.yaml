@@ -1,0 +1,102 @@
+name: Open a release pull request
+description: |
+  Drafts the release notes, commits the changes to tracked files, and opens the release pull request. Run release-prepare and update the version earlier in the same job.
+
+inputs:
+  openrouter-api-key:
+    description: The key for the model that drafts the notes. Without one, the notes are a placeholder.
+    required: false
+    default: ''
+  openrouter-model:
+    description: The model that drafts the notes. Without one, the notes are a placeholder.
+    required: false
+    default: ''
+  exemplars:
+    description: The path of a file of past release notes that are worth writing like.
+    required: false
+    default: ''
+  facts:
+    description: The path of a file of facts about the project for the model to use.
+    required: false
+    default: ''
+  docs-url:
+    description: Where the documentation is published, so that the notes can link the pages that changed.
+    required: false
+    default: ''
+  docs-dir:
+    description: Where the documentation source is in the repository.
+    required: false
+    default: docs
+  details:
+    description: Markdown bullets for the pull request's description, saying what else it changes.
+    required: false
+    default: ''
+  version-note:
+    description: Markdown for the pull request's description, saying what to check about the version.
+    required: false
+    default: ''
+  guide-url:
+    description: The address of the repository's own guide to releasing.
+    required: false
+    default: ''
+  draft-workflow:
+    description: The file name of the workflow that uses release-draft.
+    required: false
+    default: create-draft-release.yaml
+  post-release:
+    description: Whether that workflow also opens a pull request for the next development version.
+    required: false
+    default: 'false'
+  git-user-name:
+    description: The name to commit with.
+    required: false
+    default: github-actions[bot]
+  git-user-email:
+    description: The email address to commit with.
+    required: false
+    default: 41898282+github-actions[bot]@users.noreply.github.com
+  token:
+    description: The token for pushing the branch and opening the pull request. It needs contents and pull-requests write permission.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  number:
+    description: The pull request's number, or empty for a dry run.
+    value: ${{ steps.open.outputs.number }}
+  url:
+    description: The pull request's address, or empty for a dry run.
+    value: ${{ steps.open.outputs.url }}
+  head-branch:
+    description: The branch the pull request is from, or empty for a dry run.
+    value: ${{ steps.open.outputs.head-branch }}
+
+runs:
+  using: composite
+  steps:
+    # This is a step of its own so that it has the key and not the token, and
+    # the next one has the token and not the key.
+    - name: Draft the release notes
+      shell: bash
+      env:
+        INPUT_EXEMPLARS: ${{ inputs.exemplars }}
+        INPUT_FACTS: ${{ inputs.facts }}
+        INPUT_DOCS_URL: ${{ inputs.docs-url }}
+        INPUT_DOCS_DIR: ${{ inputs.docs-dir }}
+        OPENROUTER_API_KEY: ${{ inputs.openrouter-api-key }}
+        OPENROUTER_MODEL: ${{ inputs.openrouter-model }}
+      run: uvx --from "$GITHUB_ACTION_PATH/../release-steps" release-steps notes
+
+    - name: Commit, push, and open the pull request
+      id: open
+      shell: bash
+      env:
+        INPUT_DETAILS: ${{ inputs.details }}
+        INPUT_VERSION_NOTE: ${{ inputs.version-note }}
+        INPUT_GUIDE_URL: ${{ inputs.guide-url }}
+        INPUT_DRAFT_WORKFLOW: ${{ inputs.draft-workflow }}
+        INPUT_POST_RELEASE: ${{ inputs.post-release }}
+        INPUT_GIT_USER_NAME: ${{ inputs.git-user-name }}
+        INPUT_GIT_USER_EMAIL: ${{ inputs.git-user-email }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: uvx --from "$GITHUB_ACTION_PATH/../release-steps" release-steps open

@@ -1,0 +1,69 @@
+name: Create a draft release
+description: |
+  Turns a merged release pull request into a draft GitHub release. Checks out the merge commit in the workspace. uv must be installed.
+
+inputs:
+  pr:
+    description: The number of the merged release pull request.
+    required: true
+  version-file:
+    description: The file to read the version from, either a pyproject.toml or a Python file that assigns version or __version__.
+    required: false
+    default: pyproject.toml
+  tag-prefix:
+    description: What comes before the version in this repository's release tags, such as v.
+    required: false
+    default: ''
+  token:
+    description: The token for creating the release. It needs contents write and pull-requests read permission.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: The version released, without the tag prefix.
+    value: ${{ steps.draft.outputs.version }}
+  tag:
+    description: The tag that publishing the draft will create.
+    value: ${{ steps.draft.outputs.tag }}
+  branch:
+    description: The branch the pull request was merged into.
+    value: ${{ steps.pull-request.outputs.branch }}
+  prerelease:
+    description: Either true or false.
+    value: ${{ steps.draft.outputs.prerelease }}
+  url:
+    description: The draft release's address.
+    value: ${{ steps.draft.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Read the pull request
+      id: pull-request
+      shell: bash
+      env:
+        INPUT_PR: ${{ inputs.pr }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: uvx --from "$GITHUB_ACTION_PATH/../release-steps" release-steps read-pull-request
+
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        # This is the squash commit that the merge made, which is the release.
+        # Its parent is what the version is compared with, and the tags are
+        # where the compare link starts.
+        ref: ${{ steps.pull-request.outputs.target }}
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Create the draft release
+      id: draft
+      shell: bash
+      env:
+        INPUT_PR: ${{ inputs.pr }}
+        INPUT_VERSION_FILE: ${{ inputs.version-file }}
+        INPUT_TAG_PREFIX: ${{ inputs.tag-prefix }}
+        INPUT_BRANCH: ${{ steps.pull-request.outputs.branch }}
+        INPUT_TARGET: ${{ steps.pull-request.outputs.target }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: uvx --from "$GITHUB_ACTION_PATH/../release-steps" release-steps draft

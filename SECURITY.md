@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-This repository contains tooling that Charm Tech's own repositories run in their GitHub workflows. There are no releases, so workflows pin this repository by commit SHA. Only the tip of `main` gets fixes. To pick up a fix, update the pinned SHA.
+This repository contains tooling that Charm Tech's own repositories run in their GitHub workflows. Workflows pin this repository by commit SHA. Only the tip of `main` gets fixes, and the next version tag has them. To pick up a fix, update the pinned SHA.
 
 ## Reporting a vulnerability
 

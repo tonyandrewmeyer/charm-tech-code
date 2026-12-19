@@ -1,0 +1,74 @@
+name: Prepare a release
+description: |
+  Works out the version to release and writes its CHANGES.md entry. The release branch must be checked out with its whole history, and uv must be installed.
+
+inputs:
+  version:
+    description: The version to release, such as 1.2.0 or 1.2.0rc1. Leave it empty to work it out from the conventional commits since the last tag.
+    required: false
+    default: ''
+  branch:
+    description: The branch that is checked out, and is being released.
+    required: false
+    default: main
+  dry-run:
+    description: Whether release-open should stop before it pushes anything.
+    required: false
+    default: 'false'
+  tag-prefix:
+    description: What comes before the version in this repository's release tags, such as v.
+    required: false
+    default: ''
+  public-api:
+    description: The path of a file that lists what the package exports, as the changelog and draft-release-notes tools take it.
+    required: false
+    default: ''
+  feature-section-heading:
+    description: The heading of a changelog section for some of the features. Needs feature-section-pattern.
+    required: false
+    default: ''
+  feature-section-pattern:
+    description: A regular expression that matches the summaries of the features to list under feature-section-heading.
+    required: false
+    default: ''
+  token:
+    description: The token for looking up pull requests and branches.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: The version to release, without the tag prefix.
+    value: ${{ steps.prepare.outputs.version }}
+  tag:
+    description: The tag that publishing the release will create.
+    value: ${{ steps.prepare.outputs.tag }}
+  previous:
+    description: The tag of the previous release on the branch.
+    value: ${{ steps.prepare.outputs.previous }}
+  size:
+    description: Either minor or patch, or empty if the version was given.
+    value: ${{ steps.prepare.outputs.size }}
+  date:
+    description: The date of the changelog entry, as YYYY-MM-DD.
+    value: ${{ steps.prepare.outputs.date }}
+  commits:
+    description: The path of a file with the messages of the commits in the release.
+    value: ${{ steps.prepare.outputs.commits }}
+
+runs:
+  using: composite
+  steps:
+    - name: Work out the version and write the changelog entry
+      id: prepare
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_TAG_PREFIX: ${{ inputs.tag-prefix }}
+        INPUT_PUBLIC_API: ${{ inputs.public-api }}
+        INPUT_FEATURE_SECTION_HEADING: ${{ inputs.feature-section-heading }}
+        INPUT_FEATURE_SECTION_PATTERN: ${{ inputs.feature-section-pattern }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: uvx --from "$GITHUB_ACTION_PATH/../release-steps" release-steps prepare
