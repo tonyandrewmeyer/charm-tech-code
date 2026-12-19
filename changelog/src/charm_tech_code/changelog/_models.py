@@ -30,9 +30,9 @@ class Change(NamedTuple):
 
     Attributes:
         description: The summary, with its conventional-commit type stripped
-            and its first letter capitalised. A change routed into the
-            `breaking` category keeps its real type as a prefix, so this may
-            read `Feat: add the thing` or `Revert: "feat: add the thing"`.
+            and its first letter capitalised. A revert routed into the
+            `breaking` category keeps its type as a prefix, so this may read
+            `Revert: "feat: add the thing"`.
         pr_number: The pull request this came from, or `None` for a commit
             that has none -- one pushed straight to the branch, or a release
             notes bullet whose link is not a pull request. `None` is carried

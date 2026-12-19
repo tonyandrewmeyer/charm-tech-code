@@ -18,8 +18,8 @@
 None of this is injectable, and that is the point. The format is the same
 across the Charm Tech repositories, and the set of conventional-commit types
 is enforced by a shared CI check, so there is no second format for an
-adopting repository to supply. A hook or a template system here would exist
-for a caller that does not exist.
+adopting repository to supply. The one thing a repository can add is a
+section of its own for some of its features (`--feature-section`).
 """
 
 from __future__ import annotations
@@ -134,7 +134,8 @@ ADVISORY_MERGE_SUBJECT = 'Merge commit from fork'
 #   `__init__` or `ops._private.yaml`.
 # * A PascalCase exception or warning name, such as `RelationNotFoundError`.
 # * Anything immediately followed by a call's parentheses: `load_config()`,
-#   `_Abort(0)`. The parentheses are part of the match.
+#   `_Abort(0)`. The parentheses are part of the match, with one call inside
+#   them if there is one, as in `SQLiteStorage(Path(':memory:'))`.
 # * A dotted name, such as `ops.hookcmds`, `CheckLevel.UNSET`, `uv.lock`,
 #   `test_charm.py` or `pre-commit.yaml`. The first part can contain
 #   hyphens, so that a hyphenated file name is wrapped whole rather than
@@ -215,7 +216,7 @@ CODE_WORD_REGEX = re.compile(
     r'|(?:[A-Za-z]\w*\.)*_\w+(?:\.\w+)*(?:\([^()\s]*\))?'
     r'|(?:[A-Za-z]\w*\.)*[A-Z][a-z\d]+(?:[A-Z][a-z\d]*)*(?:Error|Exception|Warning)\b'
     r'(?:\([^()\s]*\))?'
-    r'|(?:[A-Za-z]\w*\.)*[A-Za-z]\w*\([^()\s]*\)'
+    r'|(?:[A-Za-z]\w*\.)*[A-Za-z]\w*\((?:[^()\s]|\([^()\s]*\))*\)'
     r'|[A-Za-z][\w-]*\w(?:\.[A-Za-z_]\w*)+\b(?![\w.]*/)'
     r'|[A-Z][A-Z\d]*(?:_[A-Z\d]+)+\b'
     r'|[a-z][a-z\d]*(?:_[a-z\d]+)+\b'
@@ -251,6 +252,17 @@ REVERTS_REGEX = re.compile(
     flags=re.MULTILINE | re.IGNORECASE,
 )
 
+# The line in a pull request's description, and so in the body of its squash
+# commit, that leaves the change out of the changelog. It is for a change
+# that nobody reading a changelog can use yet, such as the groundwork for a
+# feature that isn't public: `feat` is the right type for it, so it can't be a
+# `chore`, but listing it tells a reader about something they can't find.
+# A carriage return is allowed for because a description edited in a browser
+# has them.
+CHANGELOG_NONE_REGEX = re.compile(
+    r'^[ \t]*Changelog:[ \t]*none[ \t\r]*$', flags=re.MULTILINE | re.IGNORECASE
+)
+
 # A GitHub no-reply address, which is the one author email a handle can be
 # recovered from: ``46688206+ducky-debugger@users.noreply.github.com`` is
 # ``@ducky-debugger``. It is the default for a GitHub account with a private email,
@@ -268,8 +280,7 @@ NOREPLY_EMAIL_REGEX = re.compile(
 # Two of these are meta categories that nothing parses into directly.
 #
 # `breaking` is filled by a `!` after the real type, which moves the entry
-# out of its own category and into this one, keeping its real type as a
-# prefix (`Feat: ...`). It renders first.
+# out of its own category and into this one. It renders first.
 #
 # `unknown` is filled by anything this package cannot place: a
 # conventional-commit type that is neither a category nor one of

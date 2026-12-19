@@ -62,7 +62,13 @@ from charm_tech_code.changelog._format import (
     format_release_notes,
 )
 from charm_tech_code.changelog._models import Change
-from charm_tech_code.changelog._parse import code_spans, parse_git_log, spell_out
+from charm_tech_code.changelog._parse import (
+    code_spans,
+    parse_git_log,
+    public_names,
+    spell_out,
+    unlisted_changes,
+)
 from charm_tech_code.changelog._version import MINOR, PATCH, infer_bump_size, next_version
 
 # The team that maintains the repository the fixtures come from: emails,
@@ -366,7 +372,7 @@ class TestWholeRelease:
 
 
 class TestBreakingChange:
-    """A `!` moves an entry into its own category, keeping its real type."""
+    """A `!` moves an entry into its own category."""
 
     # Supplied by the caller, the way `--compare-url` does: see
     # `TestWholeRelease`.
@@ -376,9 +382,9 @@ class TestBreakingChange:
     def categories(self) -> dict[str, list[Change]]:
         return parse_git_log(OPERATOR_BREAKING_LOG, team=OPERATOR_TEAM, repo=REPO)
 
-    def test_breaking_entry_keeps_its_real_type_as_a_prefix(self, categories):
+    def test_breaking_entry_has_no_type_prefix(self, categories):
         assert categories['breaking'] == [
-            Change('Refactor: Rehome the otlp-json package inside ops-tracing', 2585)
+            Change('Rehome the otlp-json package inside ops-tracing', 2585)
         ]
 
     def test_breaking_entry_is_not_also_in_its_own_type(self, categories):
@@ -397,7 +403,7 @@ class TestBreakingChange:
 ### Breaking Changes
 There are breaking changes in this release. Please review them carefully:
 
-* Refactor: Rehome the otlp-json package inside ops-tracing in #2585
+* Rehome the otlp-json package inside ops-tracing in #2585
 
 ### Features
 * Note which socket Pebble was shouting into in #2555
@@ -421,7 +427,7 @@ There are breaking changes in this release. Please review them carefully:
 
 ## Breaking Changes
 
-* Refactor: Rehome the otlp-json package inside ops-tracing ([#2585](https://github.com/canonical/operator/pull/2585))
+* Rehome the otlp-json package inside ops-tracing ([#2585](https://github.com/canonical/operator/pull/2585))
 
 ## Features
 
@@ -716,9 +722,9 @@ class TestGitLogParse:
         categories = self.parse((FOCAL, 'chore: bump a dependency (#1)', ''))
         assert all(not items for items in categories.values())
 
-    def test_a_breaking_commit_moves_to_breaking_with_its_type_kept(self):
+    def test_a_breaking_commit_moves_to_breaking(self):
         categories = self.parse((FOCAL, 'refactor!: move the kettle (#2585)', ''))
-        assert categories['breaking'] == [Change('Refactor: Move the kettle', 2585)]
+        assert categories['breaking'] == [Change('Move the kettle', 2585)]
         assert categories['refactor'] == []
 
     def test_a_scope_is_accepted_and_dropped(self):
@@ -736,7 +742,7 @@ class TestGitLogParse:
 
     def test_a_breaking_scoped_commit_is_still_breaking(self):
         categories = self.parse((FOCAL, 'feat(api)!: replace it (#1)', ''))
-        assert categories['breaking'] == [Change('Feat: Replace it', 1)]
+        assert categories['breaking'] == [Change('Replace it', 1)]
 
     def test_a_subject_that_is_not_conventional_is_uncategorised(self):
         # A merge commit, or anything from before the convention. These used
@@ -835,6 +841,11 @@ class TestCodeSpans:
             ('raise ops.ModelError here', 'raise `ops.ModelError` here'),
             ('a DeprecationWarning for it', 'a `DeprecationWarning` for it'),
             ('call load_config() first', 'call `load_config()` first'),
+            # One call inside another, which 3.11.0's review wrapped by hand.
+            (
+                "accept SQLiteStorage(Path(':memory:')) too",
+                "accept `SQLiteStorage(Path(':memory:'))` too",
+            ),
             ('read ops._private.yaml', 'read `ops._private.yaml`'),
             # Dotted names and constants, which 3.10.0's titles left bare
             # and its review wrapped by hand.
@@ -910,7 +921,179 @@ class TestCodeSpans:
         # 3.10.0's changelog had "Fix: Ops.hookcmds returns all the data".
         log = git_log((FOCAL, 'fix!: ops.hookcmds returns all the data (#1)', ''))
         [change] = parse_git_log(log, team=OPERATOR_TEAM)['breaking']
-        assert change.description == 'Fix: `ops.hookcmds` returns all the data'
+        assert change.description == '`ops.hookcmds` returns all the data'
+
+
+class TestPublicNames:
+    """Backticks round the names a package exports."""
+
+    API = (
+        'ops: Handle, JujuVersion, StoredList, main\nops.testing: Context, SQLiteStorage, errors\n'
+    )
+
+    def describe(self, summary: str) -> str:
+        log = git_log((FOCAL, f'fix: {summary} (#1)', ''))
+        categories = parse_git_log(log, team=OPERATOR_TEAM, names=public_names(self.API))
+        return categories['fix'][0].description
+
+    def test_the_module_names_are_not_exports(self):
+        assert public_names(self.API) == {
+            'Handle',
+            'JujuVersion',
+            'StoredList',
+            'main',
+            'Context',
+            'SQLiteStorage',
+            'errors',
+        }
+
+    @pytest.mark.parametrize(
+        ('summary', 'expected'),
+        [
+            (
+                'compare the whole JujuVersion in feature gates',
+                'Compare the whole `JujuVersion` in feature gates',
+            ),
+            ('JujuVersion compares equal', '`JujuVersion` compares equal'),
+            ('unwrap values added to a StoredList', 'Unwrap values added to a `StoredList`'),
+            ('close SQLiteStorage.', 'Close `SQLiteStorage`.'),
+            ('compare a Handle with other types', 'Compare a `Handle` with other types'),
+        ],
+    )
+    def test_a_name_is_wrapped(self, summary: str, expected: str):
+        assert self.describe(summary) == expected
+
+    @pytest.mark.parametrize(
+        ('summary', 'expected'),
+        [
+            # A capitalised first word is more likely to be a verb.
+            ('Handle a missing tracing provider', 'Handle a missing tracing provider'),
+            ('handle errors in main', 'Handle errors in main'),
+            ('rename StoredListing', 'Rename StoredListing'),
+            ('keep `a JujuVersion` as it is', 'Keep `a JujuVersion` as it is'),
+        ],
+    )
+    def test_words_are_left_alone(self, summary: str, expected: str):
+        assert self.describe(summary) == expected
+
+    def test_no_names_changes_nothing(self):
+        log = git_log((FOCAL, 'fix: compare a Handle (#1)', ''))
+        assert parse_git_log(log)['fix'][0].description == 'Compare a Handle'
+
+    def test_the_cli_reads_the_names(self, tmp_path):
+        path = tmp_path / 'public-api.txt'
+        path.write_text(self.API)
+        log = git_log((FOCAL, 'fix: compare a Handle (#1)', ''))
+        argv = ['changes-entry', '--repo', REPO, '--tag', '1.0.0', '--public-api', str(path)]
+        out = io.StringIO()
+        with mock.patch('sys.stdin', io.StringIO(log)), contextlib.redirect_stdout(out):
+            assert _cli.main(argv) == 0
+        assert '* Compare a `Handle` by' in out.getvalue()
+
+    def test_a_missing_file_is_an_error(self, tmp_path):
+        argv = ['release-notes', '--public-api', str(tmp_path / 'nope.txt')]
+        err = io.StringIO()
+        with mock.patch('sys.stdin', io.StringIO('')), contextlib.redirect_stderr(err):
+            assert _cli.main(argv) == 2
+        assert '--public-api' in err.getvalue()
+
+
+class TestChangelogNone:
+    """A `Changelog: none` line in the body leaves a change out."""
+
+    @pytest.mark.parametrize(
+        'body',
+        [
+            'Groundwork for later.\n\nChangelog: none\n',
+            'Groundwork for later.\r\n\r\nChangelog: none\r\n\r\nFixes #2\r\n',
+            'changelog: None',
+        ],
+    )
+    def test_the_change_is_left_out(self, body: str):
+        log = git_log((FOCAL, 'feat: run events in a worker (#1)', body))
+        categories = parse_git_log(log, team=OPERATOR_TEAM)
+        assert not any(categories.values())
+        # Nobody can use it yet, so it is no reason for a minor release.
+        assert infer_bump_size(categories) == 'patch'
+        assert unlisted_changes(log) == ['feat: run events in a worker (#1)']
+
+    def test_mentioning_it_in_a_sentence_does_nothing(self):
+        body = 'Adds support for a `Changelog: none` line.'
+        log = git_log((FOCAL, 'feat: leave changes out (#1)', body))
+        assert parse_git_log(log)['feat']
+        assert unlisted_changes(log) == []
+
+    def test_a_breaking_change_is_always_listed(self):
+        log = git_log((FOCAL, 'feat!: replace it (#1)', 'Changelog: none'))
+        assert parse_git_log(log)['breaking']
+        assert unlisted_changes(log) == []
+
+    def test_a_revert_still_cancels_with_it(self):
+        log = git_log(
+            (FOCAL, 'feat: run events in a worker (#1)', 'Changelog: none'),
+            (FOCAL, 'revert: "feat: run events in a worker" (#2)', 'Reverts #1'),
+        )
+        assert not any(parse_git_log(log).values())
+
+    def test_the_cli_says_what_was_left_out(self):
+        log = git_log((FOCAL, 'feat: run events in a worker (#1)', 'Changelog: none'))
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch('sys.stdin', io.StringIO(log)),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            assert _cli.main(['changes-entry', '--repo', REPO, '--tag', '1.0.0']) == 0
+        assert 'worker' not in out.getvalue()
+        assert 'feat: run events in a worker (#1)' in err.getvalue()
+
+
+class TestFeatureSection:
+    """A repository's own section for some of its features."""
+
+    LOG = git_log(
+        (FOCAL, 'feat: add SECURITY-009 (secret-in-log) (#1)', ''),
+        (FOCAL, 'feat: add a github output format (#2)', ''),
+        (FOCAL, 'fix: stop SECURITY-001 flagging tests (#3)', ''),
+    )
+    SECTION = ('--feature-section', 'New rules', r'\b[A-Z]+-\d{3}\b')
+
+    def run_cli(self, *argv: str, log: str = LOG) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch('sys.stdin', io.StringIO(log)),
+            mock.patch.object(_cli, 'CHARM_TECH_TEAM', OPERATOR_TEAM),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            returncode = _cli.main(argv)
+        return returncode, out.getvalue(), err.getvalue()
+
+    def test_the_matching_features_get_their_own_section(self):
+        _, out, _ = self.run_cli('release-notes', *self.SECTION)
+        assert (
+            '### Features\n* Add a github output format in #2\n\n'
+            '### New rules\n* Add SECURITY-009 (secret-in-log) in #1\n\n'
+            '### Fixes\n* Stop SECURITY-001 flagging tests in #3\n'
+        ) in out
+
+    def test_the_changes_entry_has_it_too(self):
+        _, out, _ = self.run_cli('changes-entry', '--repo', 'a/b', '--tag', '1.0.0', *self.SECTION)
+        assert out.index('## Features\n') < out.index('## New rules\n') < out.index('## Fixes\n')
+
+    def test_a_section_with_nothing_in_it_has_no_heading(self):
+        only_rules = git_log((FOCAL, 'feat: add SECURITY-009 (#1)', ''))
+        _, out, _ = self.run_cli('release-notes', *self.SECTION, log=only_rules)
+        assert '### New rules' in out
+        assert '### Features' not in out
+        no_rules = git_log((FOCAL, 'feat: add a format (#1)', ''))
+        _, out, _ = self.run_cli('release-notes', *self.SECTION, log=no_rules)
+        assert '### New rules' not in out
+
+    def test_a_bad_pattern_is_an_error(self):
+        returncode, out, err = self.run_cli('release-notes', '--feature-section', 'Rules', '(')
+        assert (returncode, out) == (2, '')
+        assert '--feature-section' in err
 
 
 class TestSpellOut:

@@ -19,12 +19,15 @@ from __future__ import annotations
 
 import datetime
 import logging
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterator, Mapping
+from typing import NamedTuple
 
 from ._constants import (
     BREAKING,
     BREAKING_PREAMBLE,
     CATEGORY_HEADINGS,
+    FEATURE,
     FULL_CHANGELOG_PREFIX,
     PULL_REQUEST_URL_TEMPLATE,
     UNKNOWN,
@@ -41,6 +44,39 @@ def commit_type_to_category(commit_type: str) -> str:
     If the commit type is not recognised, it returns the capitalised commit type.
     """
     return CATEGORY_HEADINGS.get(commit_type, commit_type.capitalize())
+
+
+class FeatureSection(NamedTuple):
+    """A section of a repository's own, for some of its features.
+
+    charmlint's features are mostly new rules, and a reader looking for a new
+    option shouldn't have to pick it out from them. This only changes where a
+    change is listed: it is still a `feat`, so it still makes the release a
+    minor one.
+
+    Attributes:
+        heading: The heading to list them under, after the other features.
+        pattern: What a feature's description has to contain to be listed there.
+    """
+
+    heading: str
+    pattern: re.Pattern[str]
+
+
+def _sections(
+    categories: Mapping[str, list[Change]], feature_section: FeatureSection | None
+) -> Iterator[tuple[str, str, list[Change]]]:
+    """Each section that has changes: its commit type, its heading, and the changes."""
+    for commit_type, items in categories.items():
+        if commit_type == FEATURE and feature_section is not None:
+            own = [item for item in items if feature_section.pattern.search(item.description)]
+            rest = [item for item in items if item not in own]
+            if rest:
+                yield commit_type, commit_type_to_category(commit_type), rest
+            if own:
+                yield commit_type, feature_section.heading, own
+        elif items:
+            yield commit_type, commit_type_to_category(commit_type), items
 
 
 def _bullet(change: Change, reference: str | None) -> str:
@@ -84,7 +120,12 @@ def _items(changes: list[Change], reference: Callable[[Change], str | None]) -> 
     return lines
 
 
-def format_release_notes(categories: Mapping[str, list[Change]], compare_url: str | None) -> str:
+def format_release_notes(
+    categories: Mapping[str, list[Change]],
+    compare_url: str | None,
+    *,
+    feature_section: FeatureSection | None = None,
+) -> str:
     """Format for release notes.
 
     Results in a Markdown formatted string with sections for each commit type.
@@ -99,6 +140,8 @@ def format_release_notes(categories: Mapping[str, list[Change]], compare_url: st
         compare_url: A link comparing the two ends of the range, rendered as
             the closing line. A git log does not carry one, and the tags at
             either end are the caller's to know. `None` for no closing line.
+        feature_section: Where to list some of the features, if not with the
+            rest of them.
     """
     lines = ["## What's Changed", '']
     if categories[BREAKING]:
@@ -110,15 +153,14 @@ def format_release_notes(categories: Mapping[str, list[Change]], compare_url: st
             'Breaking changes detected in the release notes. '
             'Please ensure there are sufficient instructions for users to handle them.'
         )
-    for commit_type, items in categories.items():
+    for commit_type, heading, items in _sections(categories, feature_section):
         if commit_type == BREAKING:
             continue
-        if items:
-            lines.append(f'### {commit_type_to_category(commit_type)}')
-            if commit_type == UNKNOWN:
-                lines.append(f'{UNKNOWN_PREAMBLE}\n')
-            lines.extend(_items(items, _reference))
-            lines.append('')
+        lines.append(f'### {heading}')
+        if commit_type == UNKNOWN:
+            lines.append(f'{UNKNOWN_PREAMBLE}\n')
+        lines.extend(_items(items, _reference))
+        lines.append('')
     if compare_url:
         lines.append(f'{FULL_CHANGELOG_PREFIX}: {compare_url}')
     return '\n'.join(lines)
@@ -145,7 +187,12 @@ def _link(change: Change, repo: str) -> str | None:
 
 
 def format_changes(
-    categories: Mapping[str, list[Change]], tag: str, date: datetime.date, *, repo: str
+    categories: Mapping[str, list[Change]],
+    tag: str,
+    date: datetime.date,
+    *,
+    repo: str,
+    feature_section: FeatureSection | None = None,
 ) -> str:
     """Format for CHANGES.md.
 
@@ -171,12 +218,14 @@ def format_changes(
     `date` is passed in rather than read from the clock. This module does no
     I/O of any kind, and "what day is it" is I/O: the caller knows whether it
     means the runner's today, the date on the tag, or a date under test.
+
+    `feature_section` is where to list some of the features, if not with the
+    rest of them.
     """
     day = date.strftime('%d %B %Y')
     lines = [f'# {tag} - {day}\n']
-    for commit_type, items in categories.items():
-        if items:
-            lines.append(f'## {commit_type_to_category(commit_type)}\n')
-            lines.extend(_items(items, lambda change: _link(change, repo)))
-            lines.append('')
+    for _, heading, items in _sections(categories, feature_section):
+        lines.append(f'## {heading}\n')
+        lines.extend(_items(items, lambda change: _link(change, repo)))
+        lines.append('')
     return '\n'.join(lines) + '\n'

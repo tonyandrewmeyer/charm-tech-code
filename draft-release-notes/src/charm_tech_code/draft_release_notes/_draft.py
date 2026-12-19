@@ -51,6 +51,12 @@ SKIPPED_SUBJECT = re.compile(r'\Achore(?:\([^()]*\))?!?:|\AMerge commit from for
 # prompt has it leave CI and our own tests out, so the detail is no use.
 SUBJECT_ONLY = re.compile(r'\A(?:ci|test)(?:\([^()]*\))?!?:')
 
+# The line in a commit's body that leaves it out of the changelog, as the
+# `changelog` package's `CHANGELOG_NONE_REGEX` has it. A breaking change is in
+# the changelog regardless.
+CHANGELOG_NONE = re.compile(r'^[ \t]*Changelog:[ \t]*none[ \t\r]*$', re.MULTILINE | re.IGNORECASE)
+BREAKING_SUBJECT = re.compile(r'\A[A-Za-z]+(?:\([^()]*\))?!:')
+
 # Trailers that say who wrote a commit, which is not what the model is for.
 TRAILER = re.compile(r'^(?:Co-authored-by|Signed-off-by):.*$\n?', re.MULTILINE | re.IGNORECASE)
 
@@ -82,6 +88,8 @@ def commit_digest(log_text: str, *, docs_url: str | None = None, docs_dir: str =
         body, _, files_text = rest.partition('\x1f')
         subject = subject.strip()
         if not subject or SKIPPED_SUBJECT.search(subject):
+            continue
+        if CHANGELOG_NONE.search(body) and not BREAKING_SUBJECT.search(subject):
             continue
         if SUBJECT_ONLY.search(subject):
             body = ''

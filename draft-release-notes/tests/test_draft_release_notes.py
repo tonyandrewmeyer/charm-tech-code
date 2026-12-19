@@ -250,6 +250,16 @@ class TestCommitDigest:
         )
         assert digest == '## fix: a real fix (#3)\n\nFiles: ops/model.py'
 
+    def test_leaves_out_a_commit_that_asks_not_to_be_in_the_changelog(self):
+        digest = commit_digest(
+            commits_log(
+                ('feat: groundwork (#1)', 'Not public yet.\n\nChangelog: none', []),
+                ('feat!: replace it (#2)', 'Changelog: none', []),
+            )
+        )
+        assert 'groundwork' not in digest
+        assert '## feat!: replace it (#2)' in digest
+
     def test_ci_and_test_commits_keep_only_their_subject_and_files(self):
         digest = commit_digest(
             commits_log(

@@ -36,6 +36,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import sys
 import textwrap
 import urllib.error
@@ -43,9 +44,9 @@ import urllib.request
 from collections.abc import Iterable, Sequence
 
 from ._constants import CHARM_TECH_TEAM, GIT_LOG_FORMAT
-from ._format import format_changes, format_release_notes
+from ._format import FeatureSection, format_changes, format_release_notes
 from ._models import Change
-from ._parse import parse_git_log
+from ._parse import parse_git_log, public_names, unlisted_changes
 from ._release import detect_release, is_prerelease, next_dev_version, resolve_branch
 from ._release_body import (
     changelog_section,
@@ -128,6 +129,33 @@ def _github_logins_option(parser: argparse.ArgumentParser) -> None:
             'GITHUB_TOKEN is used if there is one. A pull request whose author '
             'cannot be looked up is credited from the commit, with a line on '
             'stderr saying so.'
+        ),
+    )
+
+
+def _public_api_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--public-api',
+        default=None,
+        metavar='PATH',
+        help=(
+            'What the package exports, as draft-release-notes takes it: a line per '
+            'module, with its name, a colon, and its exports separated by commas. '
+            'Those names are put in backticks where a summary leaves them out. '
+            'Names in lower case are ignored, since they could be ordinary words.'
+        ),
+    )
+
+
+def _feature_section_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        '--feature-section',
+        nargs=2,
+        default=None,
+        metavar=('HEADING', 'REGEX'),
+        help=(
+            'List the features whose summary matches REGEX under HEADING, after '
+            'the other features. They still count as features for the version.'
         ),
     )
 
@@ -284,6 +312,8 @@ def _build_parser() -> argparse.ArgumentParser:
     _repo_option(release_notes_parser, required=False)
     _backports_option(release_notes_parser)
     _github_logins_option(release_notes_parser)
+    _public_api_option(release_notes_parser)
+    _feature_section_option(release_notes_parser)
     release_notes_parser.add_argument(
         '--compare-url',
         default=None,
@@ -306,6 +336,8 @@ def _build_parser() -> argparse.ArgumentParser:
     _repo_option(changes_entry_parser, required=True)
     _backports_option(changes_entry_parser)
     _github_logins_option(changes_entry_parser)
+    _public_api_option(changes_entry_parser)
+    _feature_section_option(changes_entry_parser)
     changes_entry_parser.add_argument(
         '--tag',
         required=True,
@@ -542,6 +574,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         print(f'changelog: --backports: {exc!r}', file=sys.stderr)
         return 2
+    public_api = getattr(args, 'public_api', None)
+    try:
+        names = public_names(pathlib.Path(public_api).read_text()) if public_api else frozenset()
+    except (OSError, ValueError) as exc:
+        print(f'changelog: --public-api: {exc!r}', file=sys.stderr)
+        return 2
+    feature_section = None
+    if getattr(args, 'feature_section', None):
+        heading, pattern = args.feature_section
+        try:
+            feature_section = FeatureSection(heading, re.compile(pattern))
+        except re.error as exc:
+            print(f'changelog: --feature-section: {pattern!r}: {exc}', file=sys.stderr)
+            return 2
     repo = getattr(args, 'repo', None)
     github_logins = getattr(args, 'github_logins', False)
     if github_logins and repo is None:
@@ -557,6 +603,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         repo=repo,
         # Only `release-notes` and `changes-entry` take `--backports`.
         backports=backports,
+        # Only `release-notes` and `changes-entry` take `--public-api`.
+        names=names,
     )
     if github_logins:
         # The pull request numbers are only known once the log is parsed, and
@@ -564,8 +612,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         # them is simpler than threading a lookup through the parser.
         logins = _fetch_logins(repo, _pr_numbers(categories))
         categories = parse_git_log(
-            log_text, team=CHARM_TECH_TEAM, repo=repo, backports=backports, logins=logins
+            log_text,
+            team=CHARM_TECH_TEAM,
+            repo=repo,
+            backports=backports,
+            logins=logins,
+            names=names,
         )
+    if args.command in ('release-notes', 'changes-entry'):
+        for subject in unlisted_changes(log_text):
+            print(f'changelog: left out, as its description asks: {subject}', file=sys.stderr)
 
     if args.command == 'bump-size':
         _emit(infer_bump_size(categories))
@@ -577,9 +633,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f'changelog: {exc}', file=sys.stderr)
             return 2
     elif args.command == 'release-notes':
-        _emit(format_release_notes(categories, args.compare_url))
+        _emit(format_release_notes(categories, args.compare_url, feature_section=feature_section))
     else:
-        _emit(format_changes(categories, args.tag, args.date or _today(), repo=args.repo))
+        _emit(
+            format_changes(
+                categories,
+                args.tag,
+                args.date or _today(),
+                repo=args.repo,
+                feature_section=feature_section,
+            )
+        )
 
     return 0
 

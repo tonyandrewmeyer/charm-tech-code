@@ -49,6 +49,7 @@ from ._constants import (
     BACKPORT_VERBS_REGEX,
     BREAKING,
     CATEGORIES,
+    CHANGELOG_NONE_REGEX,
     CODE_SPAN_REGEX,
     CODE_WORD_REGEX,
     COMMIT_SUBJECT_REGEX,
@@ -119,6 +120,51 @@ def code_spans(summary: str) -> str:
     return _outside_code(summary, lambda text: CODE_WORD_REGEX.sub(r'`\g<0>`', text))
 
 
+def public_names(text: str) -> frozenset[str]:
+    """Read the names out of a list of what a package exports.
+
+    Each line is a module's name, a colon, and its exports separated by
+    commas, which is what `draft-release-notes` takes as `--public-api` too.
+    A line with no colon is only exports.
+    """
+    names: set[str] = set()
+    for line in text.splitlines():
+        names.update(re.findall(r'\w+', line.rpartition(':')[2]))
+    return frozenset(names)
+
+
+def names_regex(names: Collection[str]) -> re.Pattern[str] | None:
+    """Match the exported names that can be told apart from English, if there are any.
+
+    A name with a capital inside it, such as `JujuVersion`, is never an
+    English word. A single capitalised word, such as `Handle`, might be the
+    first word of a summary whose author capitalised it, so it is only
+    matched after the start. A name in lower case, such as `main`, could be
+    a word anywhere, so it is left out.
+    """
+    compound = [name for name in names if re.match(r'[A-Z]\w*?(?:[a-z\d][A-Z]|[A-Z][a-z])', name)]
+    words = [name for name in names if re.fullmatch(r'[A-Z][a-z\d]+', name)]
+    alternatives: list[str] = []
+    if compound:
+        alternatives.append('(?:' + '|'.join(sorted(compound)) + ')')
+    if words:
+        alternatives.append('(?!^)(?:' + '|'.join(sorted(words)) + ')')
+    if not alternatives:
+        return None
+    return re.compile(rf'(?<![\w./@:-])(?:{"|".join(alternatives)})(?![\w/-]|\.\w)')
+
+
+def wrap_names(summary: str, names: re.Pattern[str] | None) -> str:
+    """Put backticks round the exported names in a summary; see `names_regex`.
+
+    Run it after `code_spans`, so that a name that is part of some longer
+    code, such as `Container.push`, is already in backticks and left alone.
+    """
+    if names is None:
+        return summary
+    return _outside_code(summary, lambda text: names.sub(r'`\g<0>`', text))
+
+
 def spell_out(summary: str) -> str:
     """Spell out the abbreviations in `SPELLED_OUT`, outside backticks.
 
@@ -148,6 +194,8 @@ class _Commit(NamedTuple):
     # the quoted subject a revert carries: `revert: "feat: ..."` is `feat`.
     reverted_type: str | None
     reverted_type_is_breaking: bool
+    # Whether the body asks for this to be left out; see `CHANGELOG_NONE_REGEX`.
+    unlisted: bool = False
 
 
 def _parse_reverts(body: str, repo: str | None) -> int | None:
@@ -173,6 +221,7 @@ def _parse_commit(
     team: Collection[str],
     repo: str | None,
     logins: Mapping[int, str] | None = None,
+    names: re.Pattern[str] | None = None,
 ) -> _Commit | None:
     """One `GIT_LOG_FORMAT` record, or `None` if there is nothing to list.
 
@@ -211,6 +260,7 @@ def _parse_commit(
             reverts=_parse_reverts(body, repo),
             reverted_type=None,
             reverted_type_is_breaking=False,
+            unlisted=bool(CHANGELOG_NONE_REGEX.search(body)),
         )
 
     summary = match.group('summary').strip()
@@ -229,12 +279,14 @@ def _parse_commit(
     return _Commit(
         category=match.group('category').casefold(),
         breaking=match.group('breaking') == '!',
-        description=_capitalise(spell_out(code_spans(summary))),
+        description=_capitalise(spell_out(wrap_names(code_spans(summary), names))),
         pr_number=pr_number,
         credit=credit,
         reverts=_parse_reverts(body, repo),
         reverted_type=reverted_type,
         reverted_type_is_breaking=reverted_type_is_breaking,
+        # A breaking change is always listed, whatever its body says.
+        unlisted=match.group('breaking') != '!' and bool(CHANGELOG_NONE_REGEX.search(body)),
     )
 
 
@@ -269,6 +321,7 @@ def parse_git_log(
     repo: str | None = None,
     backports: Mapping[int, Sequence[tuple[str, str, str]]] | None = None,
     logins: Mapping[int, str] | None = None,
+    names: Collection[str] = (),
 ) -> dict[str, list[Change]]:
     """Parse a range of commits into categories.
 
@@ -313,6 +366,8 @@ def parse_git_log(
             credited by that login (or not credited, for a team member)
             rather than by what the commit's name and email give. See
             `_authors.credit_for`.
+        names: What the package exports, so that those names get backticks
+            when a summary leaves them out. See `names_regex`.
 
     Returns:
         A dict of category to `Change` list, in the order they are rendered
@@ -323,21 +378,22 @@ def parse_git_log(
     """
     records = log_text.split(GIT_LOG_RECORD_SEPARATOR)
     commits: list[_Commit] = []
+    pattern = names_regex(names)
     for record in records:
         if not record.strip():
             continue
-        commit = _parse_commit(record, team, repo, logins)
+        commit = _parse_commit(record, team, repo, logins, pattern)
         if commit is not None:
             commits.append(commit)
 
     categories = _empty_categories()
     cancelled = _cancelled(commits)
     for index, commit in enumerate(commits):
-        if index in cancelled or commit.category in IGNORED_TYPES:
+        if index in cancelled or commit.unlisted or commit.category in IGNORED_TYPES:
             continue
         category, change = _routed(commit)
         pr_commits = (backports or {}).get(commit.pr_number or 0, ())
-        includes = _backported(commit, pr_commits, team, repo, logins)
+        includes = _backported(commit, pr_commits, team, repo, logins, pattern)
         if includes:
             change = change._replace(
                 description=BACKPORT_VERBS_REGEX.sub(r'\1ed', change.description),
@@ -348,12 +404,29 @@ def parse_git_log(
     return categories
 
 
+def unlisted_changes(log_text: str) -> list[str]:
+    """The subjects of the changes left out because their body asked for it.
+
+    Leaving one out is the author's decision, and the person reading the
+    release's draft is the one who can tell that it was the wrong one, so
+    the console script says which they were.
+    """
+    subjects: list[str] = []
+    for record in log_text.split(GIT_LOG_RECORD_SEPARATOR):
+        commit = _parse_commit(record, (), None)
+        if commit and commit.unlisted and commit.category not in IGNORED_TYPES:
+            subjects.append(record.split(GIT_LOG_FIELD_SEPARATOR)[2].strip())
+    return subjects
+
+
 def _routed(commit: _Commit) -> tuple[str, Change]:
     """The category a commit is listed under, and the change it is listed as.
 
-    A breaking change, and a real type that is not a category, keep their
-    type as a prefix, since it is the thing a reader (or the human fixing
-    the draft) has to act on.
+    A breaking change loses its type, since the heading says what matters
+    about it. The exception is a revert: without the prefix, `"feat: add the
+    thing"` would read as the thing arriving rather than going away. A type
+    that is not a category is kept as a prefix, since it is the thing the
+    human fixing the draft has to act on.
     """
     change = Change(commit.description, commit.pr_number, commit.credit)
     breaking = commit.breaking or (
@@ -361,8 +434,9 @@ def _routed(commit: _Commit) -> tuple[str, Change]:
         and (commit.reverted_type in REVERT_OF_BREAKING_TYPES or commit.reverted_type_is_breaking)
     )
     if breaking:
-        prefixed = f'{commit.category.capitalize()}: {change.description}'
-        return BREAKING, change._replace(description=prefixed)
+        if commit.category == REVERT:
+            change = change._replace(description=f'Revert: {change.description}')
+        return BREAKING, change
     if commit.category not in CATEGORIES:
         prefixed = f'{commit.category.capitalize()}: {change.description}'
         return UNKNOWN, change._replace(description=prefixed)
@@ -375,6 +449,7 @@ def _backported(
     team: Collection[str],
     repo: str | None,
     logins: Mapping[int, str] | None = None,
+    names: re.Pattern[str] | None = None,
 ) -> tuple[Change, ...]:
     """The changes a batch of cherry-picks brought in, or nothing if it is not one.
 
@@ -392,7 +467,7 @@ def _backported(
     includes: list[Change] = []
     for name, email, subject in pr_commits:
         record = GIT_LOG_FIELD_SEPARATOR.join((name, email, subject, ''))
-        commit = _parse_commit(record, team, repo, logins)
+        commit = _parse_commit(record, team, repo, logins, names)
         if (
             commit is None
             or commit.pr_number is None
