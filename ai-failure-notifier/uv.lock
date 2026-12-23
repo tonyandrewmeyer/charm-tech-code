@@ -29,7 +29,7 @@ unit = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "jsonschema" }]
+requires-dist = [{ name = "jsonschema", specifier = ">=4.0.1" }]
 
 [package.metadata.requires-dev]
 unit = [{ name = "pytest" }]

@@ -15,7 +15,7 @@ license = "Apache-2.0"
 # to OpenRouter through urllib. `jsonschema` earns its place by making the
 # envelope schema the single spec: it is sent to OpenRouter and checked
 # against on the way back, rather than mirrored in hand-rolled Python.
-dependencies = ["jsonschema"]
+dependencies = ["jsonschema>=4.0.1"]
 
 [project.scripts]
 ai-failure-notifier = "charm_tech_code.ai_failure_notifier._cli:main"
